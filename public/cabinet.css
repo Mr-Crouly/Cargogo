@@ -1253,3 +1253,23 @@ body.dark-theme .avatar-upload-btn { border-color: #202328; background: #36a765;
 @media (max-width: 640px) {
   .admin-entry-link { order: -1; }
 }
+.carrier-profile-subsection { margin-top: 14px; }
+.carrier-profile-subsection > strong { display:block; margin-bottom:8px; }
+.carrier-profile-item { padding: 7px 0; border-bottom: 1px solid rgba(127,127,127,.16); font-size: 13px; }
+.carrier-review-item { padding: 10px 0; border-bottom: 1px solid rgba(127,127,127,.16); font-size: 13px; line-height: 1.45; }
+.carrier-review-stars { color: #e3a008; letter-spacing: 1px; margin-bottom: 3px; }
+.carrier-review-route { color: var(--muted-color, #888); font-size: 12px; margin-bottom: 4px; }
+.carrier-profile-item.muted, .carrier-review-item .muted { color: var(--muted-color, #888); }
+.carrier-review-item small { display:block; margin-top:5px; color:var(--muted-color, #888); }
+
+/* Avatar images in carrier directory */
+.carrier-directory-avatar { width: 54px; height: 54px; flex: 0 0 54px; border-radius: 50%; overflow: hidden; display: grid; place-items: center; background: var(--surface-color, #eaf5ed); color: var(--text-color, #23834d); font-size: 17px; font-weight: 700; margin: 0 12px 0 0; }
+.carrier-directory-avatar img { width: 100%; height: 100%; display: block; object-fit: cover; }
+.carrier-directory-avatar + .entity-card-main { min-width: 0; }
+.carrier-directory-card .entity-card-row { align-items: flex-start; }
+@media (max-width: 600px) { .carrier-directory-avatar { width: 46px; height: 46px; flex-basis: 46px; margin-right: 9px; } }
+
+@media (max-width: 600px) {
+  .carrier-directory-card .entity-card-row { flex-wrap: nowrap; align-items: flex-start; }
+  .carrier-directory-card .entity-card-main { flex: 1 1 auto; width: auto; max-width: calc(100% - 60px); }
+}

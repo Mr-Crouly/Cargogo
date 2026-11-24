@@ -51,19 +51,10 @@
     const q=encodeURIComponent($("userSearch").value.trim()), d=await api(`/admin/users?q=${q}`);
     $("usersTable").innerHTML=table(["Пользователь","Контакты","Роль","Объявления","Статус","Действия"],d.users.map(u=>`<tr><td><strong>${esc(u.full_name)}</strong><small>#${u.id} · ${date(u.created_at)}</small></td><td>${esc(u.email)}<small>${esc(u.phone)}</small></td><td>${u.role==="carrier"?"Перевозчик":"Клиент"}<small>${esc(u.company_name||"")}</small></td><td>${u.cargo_count} грузов · ${u.trip_count} рейсов</td><td>${u.is_blocked?status("blocked"):status("active")}</td><td><button class="mini ${u.is_blocked?"accept":"danger"}" data-user-block="${u.id}" data-blocked="${!u.is_blocked}">${u.is_blocked?"Разблокировать":"Заблокировать"}</button></td></tr>`));
   }
-  async function loadAnnouncements(view) {
-    const d = await api("/admin/announcements");
-    // The navigation sends "cargos" / "trips" (plural). Normalize it here
-    // so we always select the correct data array and HTML container.
-    const isCargo = view === "cargos" || view === "cargo";
-    const type = isCargo ? "cargo" : "trip";
-    const list = isCargo ? d.cargos : d.trips;
-    const targetId = isCargo ? "cargosTable" : "tripsTable";
-    if (!Array.isArray(list)) throw new Error(`Сервер не вернул список ${isCargo ? "грузов" : "рейсов"}.`);
-    const rows = list.map(x => `<tr><td><strong>#${x.id}</strong><small>${date(x.created_at)}</small></td><td><span class="route">${esc(x.origin_city || x.origin_address || "—")} → ${esc(x.destination_city || x.destination_address || "—")}</span><small>${esc(x.cargo_type || x.comment || "")}</small></td><td><strong>${esc(x.owner_name || "Клиент без аккаунта")}</strong><small>${esc(x.owner_email || x.owner_phone || "")}</small></td><td>${money(x.price)}</td><td>${status(x.moderation_status)}<small>Системный статус: ${esc(x.status)}</small></td><td>${x.moderation_status !== "approved" ? `<button class="mini accept" data-moderate="approved" data-type="${type}" data-id="${x.id}">Опубликовать</button>` : `<button class="mini danger" data-moderate="hidden" data-type="${type}" data-id="${x.id}">Скрыть</button>`}</td></tr>`);
-    const target = $(targetId);
-    if (!target) throw new Error(`Не найден контейнер: ${targetId}`);
-    target.innerHTML = table(["ID", "Маршрут", "Владелец", "Цена", "Статус", "Действия"], rows);
+  async function loadAnnouncements(kind) {
+    const d=await api("/admin/announcements"), list=kind==="cargo"?d.cargos:d.trips;
+    const rows=list.map(x=>`<tr><td><strong>#${x.id}</strong><small>${date(x.created_at)}</small></td><td><span class="route">${esc(x.origin_city)} → ${esc(x.destination_city)}</span><small>${esc(x.cargo_type||x.comment||"")}</small></td><td>${esc(x.owner_name)}<small>${esc(x.owner_email||x.owner_phone||"")}</small></td><td>${money(x.price)}</td><td>${status(x.moderation_status)}<small>Системный статус: ${esc(x.status)}</small></td><td>${x.moderation_status!=="approved"?`<button class="mini accept" data-moderate="approved" data-type="${kind}" data-id="${x.id}">Опубликовать</button>`:`<button class="mini danger" data-moderate="hidden" data-type="${kind}" data-id="${x.id}">Скрыть</button>`}</td></tr>`);
+    $(`${kind === "cargo" ? "cargos" : "trips"}Table`).innerHTML=table(["ID","Маршрут","Владелец","Цена","Статус","Действия"],rows);
   }
   async function loadExpressRequests() {
     const filter = $("expressStatusFilter").value;

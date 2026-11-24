@@ -1758,12 +1758,21 @@ app.get("/api/carriers", authMiddleware, requireRole("client"), async (req, res)
     // Сначала получаем список из users. Так каталог не зависит от того,
     // полностью ли заполнены дополнительные таблицы профиля/рейтингов.
     const usersResult = await pool.query(
-      `SELECT u.id, u.full_name, u.phone
+      `SELECT u.id, u.full_name, u.phone, u.avatar_url
        FROM users u
        WHERE LOWER(u.role::text) = 'carrier'
        ORDER BY u.full_name ASC
        LIMIT 100`
     );
+    // В старых версиях транспорта использовалась колонка carrier_id вместо user_id.
+    // Учитываем обе схемы, чтобы автомобили не пропадали из профилей после обновления.
+    const legacyVehicleCarrierColumn = await pool.query(
+      `SELECT 1 FROM information_schema.columns
+       WHERE table_schema = current_schema() AND table_name = 'vehicles' AND column_name = 'carrier_id' LIMIT 1`
+    );
+    const vehiclesCarrierWhere = legacyVehicleCarrierColumn.rows.length
+      ? `(user_id = $1 OR carrier_id = $1)`
+      : `user_id = $1`;
 
     const carriers = await Promise.all(usersResult.rows.map(async (user) => {
       const carrier = {
@@ -1794,13 +1803,37 @@ app.get("/api/carriers", authMiddleware, requireRole("client"), async (req, res)
           `SELECT
              (SELECT ROUND(AVG(rating), 1)::float8 FROM reviews WHERE carrier_id = $1) AS rating,
              (SELECT COUNT(*)::int FROM reviews WHERE carrier_id = $1) AS reviews_count,
-             (SELECT COUNT(*)::int FROM vehicles WHERE user_id = $1) AS vehicles_count,
-             (SELECT COUNT(*)::int FROM trips WHERE carrier_id = $1 AND status = 'active') AS active_trips`,
+             (SELECT COUNT(*)::int FROM vehicles WHERE ${vehiclesCarrierWhere}) AS vehicles_count,
+             (SELECT COUNT(*)::int FROM trips WHERE carrier_id = $1 AND status = 'active') AS active_trips,
+             (SELECT COUNT(DISTINCT c.id)::int
+                FROM cargos c
+                JOIN responses r ON r.cargo_id = c.id AND r.carrier_id = $1 AND r.status = 'accepted'
+                WHERE c.status = 'completed') AS completed_trips`,
           [user.id]
         );
         Object.assign(carrier, stats.rows[0] || {});
       } catch (statsErr) {
         console.warn("Не удалось загрузить статистику перевозчика", user.id, statsErr.message);
+      }
+      try {
+        const vehicles = await pool.query(
+          `SELECT brand, model, body_type, capacity_kg FROM vehicles WHERE ${vehiclesCarrierWhere} ORDER BY id DESC LIMIT 5`,
+          [user.id]
+        );
+        carrier.vehicles = vehicles.rows;
+      } catch (vehiclesErr) {
+        console.warn("Не удалось загрузить транспорт перевозчика", user.id, vehiclesErr.message);
+        carrier.vehicles = [];
+      }
+      try {
+        const reviews = await pool.query(
+          `SELECT rating, comment, route, created_at FROM reviews WHERE carrier_id = $1 ORDER BY created_at DESC LIMIT 3`,
+          [user.id]
+        );
+        carrier.recent_reviews = reviews.rows;
+      } catch (reviewsErr) {
+        console.warn("Не удалось загрузить отзывы перевозчика", user.id, reviewsErr.message);
+        carrier.recent_reviews = [];
       }
       return carrier;
     }));
