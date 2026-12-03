@@ -34,6 +34,46 @@
       `<div class="actions">${moderation!=="approved"?`<button class="mini accept" data-moderate="approved" data-type="${x.type}" data-id="${x.id}">Опубликовать</button>`:""}${moderation==="approved"?`<button class="mini danger" data-moderate="hidden" data-type="${x.type}" data-id="${x.id}">Скрыть</button>`:""}</div>`;
     return `<tr><td><strong>${kind} #${x.id}</strong><small>${date(x.created_at)}</small></td><td><span class="route">${esc(x.origin_city)} → ${esc(x.destination_city)}</span><small>${esc(x.details||"")} ${x.amount?`· ${esc(x.amount)} кг`:""}</small></td><td><strong>${esc(x.owner_name)}</strong><small>${esc(x.owner_email)} · ${esc(x.owner_phone)}</small></td><td>${money(x.price)}</td><td>${status(moderation)}${x.moderation_reason?`<small>${esc(x.moderation_reason)}</small>`:""}</td><td>${actions}</td></tr>`;
   }
+  const roleNames = { client: "Клиенты", carrier: "Перевозчики", admin: "Администраторы" };
+  const statusNames = { active: "Активные", completed: "Завершённые", cancelled: "Отменённые", canceled: "Отменённые", pending: "Ожидают", approved: "Опубликованные", rejected: "Отклонённые", hidden: "Скрытые", in_progress: "В работе", new: "Новые" };
+  const chartColors = { users: "#25834d", cargos: "#4e8bd8", trips: "#e5a12b" };
+  function renderActivityChart(rows) {
+    const el=$("activityChart"); if(!rows.length){el.innerHTML='<div class="empty">Нет данных за выбранный период</div>';return;}
+    const width=760,height=240,pad={l:42,r:14,t:18,b:34}, innerW=width-pad.l-pad.r, innerH=height-pad.t-pad.b;
+    const series=[{key:"users",label:"Пользователи",color:chartColors.users},{key:"cargos",label:"Грузы",color:chartColors.cargos},{key:"trips",label:"Рейсы",color:chartColors.trips}];
+    const max=Math.max(1,...rows.flatMap(r=>series.map(s=>Number(r[s.key])||0)));
+    const y=(v)=>pad.t+innerH-(v/max)*innerH, x=(i)=>pad.l+(rows.length<=1?innerW/2:i/(rows.length-1)*innerW);
+    const grid=[0,.25,.5,.75,1].map(f=>{const yy=pad.t+innerH-innerH*f;return `<line x1="${pad.l}" y1="${yy}" x2="${width-pad.r}" y2="${yy}" class="chart-gridline"/><text x="${pad.l-8}" y="${yy+4}" class="chart-axis" text-anchor="end">${Math.round(max*f)}</text>`}).join("");
+    const lines=series.map(s=>`<polyline fill="none" stroke="${s.color}" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" points="${rows.map((r,i)=>`${x(i)},${y(Number(r[s.key])||0)}`).join(" ")}"/>${rows.map((r,i)=>`<circle cx="${x(i)}" cy="${y(Number(r[s.key])||0)}" r="3.2" fill="${s.color}"><title>${esc(r.day)}: ${s.label} — ${r[s.key]}</title></circle>`).join("")}`).join("");
+    const step=rows.length>90?30:rows.length>30?14:rows.length>14?7:1;
+    const labels=rows.map((r,i)=>i%step===0||i===rows.length-1?`<text x="${x(i)}" y="${height-8}" class="chart-axis" text-anchor="middle">${esc(r.day.slice(5))}</text>`:"").join("");
+    el.innerHTML=`<div class="chart-scroll"><svg class="activity-svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="График регистрации пользователей, грузов и рейсов">${grid}${lines}${labels}</svg></div>`;
+  }
+  function renderRoles(rows) {
+    const el=$("rolesChart"); const total=rows.reduce((sum,r)=>sum+Number(r.total||0),0);
+    if(!total){el.innerHTML='<div class="empty">Пока нет пользователей</div>';return;}
+    const palette=["#25834d","#4e8bd8","#e5a12b","#8c67c9","#e2795c"];
+    let cursor=0; const slices=rows.map((r,i)=>{const val=Number(r.total)||0,pct=val/total*100,from=cursor;cursor+=pct;return `${palette[i%palette.length]} ${from}% ${cursor}%`;}).join(",");
+    const legend=rows.map((r,i)=>`<div class="role-legend-row"><i style="background:${palette[i%palette.length]}"></i><span>${esc(roleNames[r.role]||r.role||"Другие")}</span><strong>${Number(r.total)||0}</strong><small>${Math.round(Number(r.total||0)/total*100)}%</small></div>`).join("");
+    el.innerHTML=`<div class="roles-chart-content"><div class="role-donut" style="background:conic-gradient(${slices})"><div><strong>${total}</strong><span>всего</span></div></div><div class="role-legend">${legend}</div></div>`;
+  }
+  function renderStatusBars(target,rows) {
+    const el=$(target); if(!rows.length){el.innerHTML='<div class="empty">Нет объявлений</div>';return;}
+    const total=rows.reduce((sum,r)=>sum+Number(r.total||0),0)||1;
+    const palette={active:"#25834d",completed:"#4e8bd8",pending:"#e5a12b",approved:"#25834d",rejected:"#df6c63",hidden:"#98a39b",cancelled:"#df6c63",canceled:"#df6c63",new:"#e5a12b",in_progress:"#4e8bd8"};
+    el.innerHTML=rows.map(r=>{const n=Number(r.total)||0;return `<div class="status-bar-row"><div class="status-bar-label"><span>${esc(statusNames[r.status]||r.status||"Без статуса")}</span><strong>${n}</strong></div><div class="status-bar-track"><i style="width:${Math.min(100,n/total*100)}%;background:${palette[r.status]||"#25834d"}"></i></div></div>`}).join("");
+  }
+  function renderRecent(rows) {
+    const el=$("recentActivity"); const icons={user:"♙",cargo:"▣",trip:"▱",express:"⚡",audit:"◷"};
+    if(!rows.length){el.innerHTML='<div class="empty">Событий пока нет</div>';return;}
+    el.innerHTML=rows.map(r=>`<div class="recent-row"><span class="recent-icon ${esc(r.type)}">${icons[r.type]||"•"}</span><div class="recent-main"><strong>${esc(r.title)}</strong><span>${esc(r.detail||"—")}</span></div><time>${date(r.created_at)}</time></div>`).join("");
+  }
+  async function loadAnalytics() {
+    const range=Number($("analyticsRange").value||30), data=await api(`/admin/analytics?range=${range}`);
+    renderActivityChart(data.daily||[]); renderRoles(data.roles||[]);
+    renderStatusBars("cargoStatusChart",data.cargoStatuses||[]); renderStatusBars("tripStatusChart",data.tripStatuses||[]);
+    renderRecent(data.recent||[]);
+  }
   async function loadOverview() {
     const d=await api("/admin/overview"), s=d.stats;
     const cards=[["Пользователи",s.users,"♙","Всего аккаунтов"],["Заявки на проверке",s.pending,"◷","Нужна модерация"],["Грузы",s.cargos,"▣","Все объявления"],["Рейсы",s.trips,"▱","Все предложения"],["Заблокировано",s.blocked,"⊘","Аккаунты"],["Опубликовано",s.approved,"✓","Прошли модерацию"]];
@@ -41,6 +81,7 @@
     $("pendingBadge").textContent=s.pending;
     const q=await api("/admin/submissions?type=all&status=pending");
     $("overviewPending").innerHTML=table(["Заявка","Маршрут","Автор","Цена","Статус","Действия"],q.submissions.slice(0,6).map(submissionRow));
+    try { await loadAnalytics(); } catch (analyticsError) { console.error("Analytics load:",analyticsError); notice("Основной обзор загружен, аналитика временно недоступна",true); }
   }
   async function loadSubmissions() {
     const type=$("submissionType").value, statusValue=$("submissionStatus").value;
@@ -52,9 +93,20 @@
     $("usersTable").innerHTML=table(["Пользователь","Контакты","Роль","Объявления","Статус","Действия"],d.users.map(u=>`<tr><td><strong>${esc(u.full_name)}</strong><small>#${u.id} · ${date(u.created_at)}</small></td><td>${esc(u.email)}<small>${esc(u.phone)}</small></td><td>${u.role==="carrier"?"Перевозчик":"Клиент"}<small>${esc(u.company_name||"")}</small></td><td>${u.cargo_count} грузов · ${u.trip_count} рейсов</td><td>${u.is_blocked?status("blocked"):status("active")}</td><td><button class="mini ${u.is_blocked?"accept":"danger"}" data-user-block="${u.id}" data-blocked="${!u.is_blocked}">${u.is_blocked?"Разблокировать":"Заблокировать"}</button></td></tr>`));
   }
   async function loadAnnouncements(kind) {
-    const d=await api("/admin/announcements"), list=kind==="cargo"?d.cargos:d.trips;
-    const rows=list.map(x=>`<tr><td><strong>#${x.id}</strong><small>${date(x.created_at)}</small></td><td><span class="route">${esc(x.origin_city)} → ${esc(x.destination_city)}</span><small>${esc(x.cargo_type||x.comment||"")}</small></td><td>${esc(x.owner_name)}<small>${esc(x.owner_email||x.owner_phone||"")}</small></td><td>${money(x.price)}</td><td>${status(x.moderation_status)}<small>Системный статус: ${esc(x.status)}</small></td><td>${x.moderation_status!=="approved"?`<button class="mini accept" data-moderate="approved" data-type="${kind}" data-id="${x.id}">Опубликовать</button>`:`<button class="mini danger" data-moderate="hidden" data-type="${kind}" data-id="${x.id}">Скрыть</button>`}</td></tr>`);
-    $(`${kind === "cargo" ? "cargos" : "trips"}Table`).innerHTML=table(["ID","Маршрут","Владелец","Цена","Статус","Действия"],rows);
+    // Navigation uses plural view keys (cargos/trips), API moderation uses singular type keys.
+    const isCargo = kind === "cargos" || kind === "cargo";
+    const apiType = isCargo ? "cargo" : "trip";
+    const target = $(isCargo ? "cargosTable" : "tripsTable");
+    try {
+      const d = await api("/admin/announcements");
+      const list = isCargo ? (d.cargos || []) : (d.trips || []);
+      const rows = list.map(x => `<tr><td><strong>#${x.id}</strong><small>${date(x.created_at)}</small></td><td><span class="route">${esc(x.origin_city)} → ${esc(x.destination_city)}</span><small>${esc(x.cargo_type||x.comment||"")}</small></td><td>${esc(x.owner_name)}<small>${esc(x.owner_email||x.owner_phone||"")}</small></td><td>${money(x.price)}</td><td>${status(x.moderation_status)}<small>Системный статус: ${esc(x.status)}</small></td><td>${x.moderation_status!=="approved"?`<button class="mini accept" data-moderate="approved" data-type="${apiType}" data-id="${x.id}">Опубликовать</button>`:`<button class="mini danger" data-moderate="hidden" data-type="${apiType}" data-id="${x.id}">Скрыть</button>`}<button class="mini delete-announcement" data-delete-announcement="${isCargo ? "cargo" : "trip"}" data-id="${x.id}">Удалить</button></td></tr>`);
+      target.innerHTML = table(["ID","Маршрут","Владелец","Цена","Статус","Действия"], rows);
+    } catch (err) {
+      console.error(`Admin ${apiType} list load failed:`, err);
+      target.innerHTML = `<div class="empty">Не удалось загрузить ${isCargo ? "грузы" : "рейсы"}. ${esc(err.message)} <button class="mini" data-retry-list="${kind}">Повторить</button></div>`;
+      throw err;
+    }
   }
   async function loadExpressRequests() {
     const filter = $("expressStatusFilter").value;
@@ -80,6 +132,21 @@
   }
   $("adminNav").addEventListener("click",e=>{const b=e.target.closest("[data-view]");if(b)setView(b.dataset.view);});
   document.addEventListener("click",async e=>{
+    const removeAnnouncement=e.target.closest("[data-delete-announcement]");
+    if(removeAnnouncement){
+      const kind=removeAnnouncement.dataset.deleteAnnouncement;
+      const id=removeAnnouncement.dataset.id;
+      const label=kind==="cargo"?"груз":"рейс";
+      if(!confirm(`Удалить ${label} #${id}? Это действие нельзя отменить.`))return;
+      try{
+        const d=await api(`/admin/${kind==="cargo"?"cargos":"trips"}/${id}`,{method:"DELETE"});
+        notice(d.message);
+        await loadAnnouncements(activeView);
+        await loadOverview();
+      }catch(err){notice(err.message,true);}
+      return;
+    }
+    const retry=e.target.closest("[data-retry-list]");if(retry){loadAnnouncements(retry.dataset.retryList).catch(()=>{});return;}
     const go=e.target.closest("[data-go]");if(go){setView(go.dataset.go);return;}
     const mod=e.target.closest("[data-moderate]");if(mod){let reason="";if(mod.dataset.moderate==="rejected"){reason=prompt("Укажите причину отклонения:")||"";if(reason.trim().length<3){notice("Нужно указать причину отказа (не менее 3 символов).",true);return;}}else if(mod.dataset.moderate==="hidden"){reason=prompt("Причина скрытия (необязательно):")||"";}
       try{const d=await api(`/admin/${mod.dataset.type}/${mod.dataset.id}/moderation`,{method:"PATCH",body:JSON.stringify({status:mod.dataset.moderate,reason})});notice(d.message);await loadView(activeView);if(activeView!=="overview")await loadOverview();}catch(err){notice(err.message,true);}return;}
@@ -87,11 +154,12 @@
     const express=e.target.closest("[data-express-status]");if(express){try{const d=await api(`/admin/express-requests/${express.dataset.id}/status`,{method:"PATCH",body:JSON.stringify({status:express.dataset.expressStatus})});notice(d.message);await loadExpressRequests();}catch(err){notice(err.message,true);}return;}
     const user=e.target.closest("[data-user-block]");if(user){const blocked=user.dataset.blocked==="true";if(!confirm(blocked?"Заблокировать этого пользователя?":"Снять блокировку пользователя?"))return;try{const d=await api(`/admin/users/${user.dataset.userBlock}/block`,{method:"PATCH",body:JSON.stringify({blocked})});notice(d.message);await loadUsers();await loadOverview();}catch(err){notice(err.message,true);}}
   });
+  $("analyticsRange").addEventListener("change",()=>loadAnalytics().catch(e=>notice(e.message,true)));
   $("expressStatusFilter").addEventListener("change",()=>loadExpressRequests().catch(e=>notice(e.message,true)));
   $("submissionType").addEventListener("change",()=>loadSubmissions().catch(e=>notice(e.message,true)));
   $("submissionStatus").addEventListener("change",()=>loadSubmissions().catch(e=>notice(e.message,true)));
   let searchTimer;$("userSearch").addEventListener("input",()=>{clearTimeout(searchTimer);searchTimer=setTimeout(()=>loadUsers().catch(e=>notice(e.message,true)),250);});
   $("refreshBtn").addEventListener("click",()=>loadView(activeView).then(()=>notice("Данные обновлены")).catch(e=>notice(e.message,true)));
-  $("logoutBtn").addEventListener("click",()=>{location.href="cabinet.html";});
+  $("logoutBtn").addEventListener("click",()=>{localStorage.removeItem("token");token="";location.href="index.html";});
   checkAccess();
 })();

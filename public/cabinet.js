@@ -1160,7 +1160,7 @@ async function loadCarriers() {
       const rating = carrier.rating ? `★ ${escapeHtml(carrier.rating)} (${Number(carrier.reviews_count || 0)} отзывов)` : "Пока нет отзывов";
       const options = activeCargos.map(c => `<option value="${Number(c.id)}">${escapeHtml(c.origin_city)} → ${escapeHtml(c.destination_city)}</option>`).join("");
       card.innerHTML = `
-        <div class="entity-card-row"><div class="carrier-directory-avatar" aria-label="Фото перевозчика">${carrier.avatar_url ? `<img src="${escapeHtml(carrier.avatar_url)}" alt="Фото ${name}" loading="lazy" />` : `<span>${escapeHtml((carrier.full_name || "П").split(/\s+/).map(part => part[0]).join("").slice(0, 2).toUpperCase())}</span>`}</div><div class="entity-card-main">
+        <div class="entity-card-row"><div class="entity-card-main">
           <div class="entity-card-title">${name} ${carrier.is_verified ? '<span class="verified-mark" title="Проверенный перевозчик">✓</span>' : ''}</div>
           <div class="entity-card-sub">${company}</div>
           <div class="entity-card-sub">${rating}</div>
@@ -1184,11 +1184,6 @@ async function loadCarriers() {
           <div class="carrier-profile-subsection"><strong>Транспорт</strong>${carrier.vehicles?.length ? carrier.vehicles.map(v => `<div class="carrier-profile-item">${escapeHtml([v.brand, v.model].filter(Boolean).join(" ") || "Транспорт")}${v.body_type ? ` · ${escapeHtml(v.body_type)}` : ""}${v.capacity_kg ? ` · до ${escapeHtml(v.capacity_kg)} кг` : ""}</div>`).join("") : `<div class="carrier-profile-item muted">Транспорт пока не добавлен</div>`}</div>
           <div class="carrier-profile-subsection"><strong>Последние отзывы</strong>${carrier.recent_reviews?.length ? carrier.recent_reviews.map(r => `<div class="carrier-review-item"><div class="carrier-review-stars">${"★".repeat(Math.max(0, Math.min(5, Number(r.rating) || 0)))}${"☆".repeat(5-Math.max(0, Math.min(5, Number(r.rating) || 0)))}</div>${r.route ? `<div class="carrier-review-route">${escapeHtml(r.route)}</div>` : ""}${r.comment ? `<div>${escapeHtml(r.comment)}</div>` : `<div class="muted">Без комментария</div>`}<small>${r.created_at ? new Date(r.created_at).toLocaleDateString("ru-RU") : ""}</small></div>`).join("") : `<div class="carrier-profile-item muted">Отзывов пока нет</div>`}</div>
         </div>`;
-      const carrierAvatar = card.querySelector(".carrier-directory-avatar img");
-      if (carrierAvatar) carrierAvatar.addEventListener("error", () => {
-        const avatarBox = card.querySelector(".carrier-directory-avatar");
-        if (avatarBox) avatarBox.textContent = (carrier.full_name || "П").split(/\s+/).map(part => part[0]).join("").slice(0, 2).toUpperCase();
-      }, { once: true });
       card.querySelector(".carrier-profile-toggle").addEventListener("click", e => {
         const details = card.querySelector(".carrier-profile-details");
         details.hidden = !details.hidden;

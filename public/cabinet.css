@@ -1262,14 +1262,12 @@ body.dark-theme .avatar-upload-btn { border-color: #202328; background: #36a765;
 .carrier-profile-item.muted, .carrier-review-item .muted { color: var(--muted-color, #888); }
 .carrier-review-item small { display:block; margin-top:5px; color:var(--muted-color, #888); }
 
-/* Avatar images in carrier directory */
-.carrier-directory-avatar { width: 54px; height: 54px; flex: 0 0 54px; border-radius: 50%; overflow: hidden; display: grid; place-items: center; background: var(--surface-color, #eaf5ed); color: var(--text-color, #23834d); font-size: 17px; font-weight: 700; margin: 0 12px 0 0; }
-.carrier-directory-avatar img { width: 100%; height: 100%; display: block; object-fit: cover; }
-.carrier-directory-avatar + .entity-card-main { min-width: 0; }
-.carrier-directory-card .entity-card-row { align-items: flex-start; }
-@media (max-width: 600px) { .carrier-directory-avatar { width: 46px; height: 46px; flex-basis: 46px; margin-right: 9px; } }
-
-@media (max-width: 600px) {
-  .carrier-directory-card .entity-card-row { flex-wrap: nowrap; align-items: flex-start; }
-  .carrier-directory-card .entity-card-main { flex: 1 1 auto; width: auto; max-width: calc(100% - 60px); }
+/* Compact carrier card controls on phones */
+@media (max-width:700px){
+  .carrier-primary-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;width:100%;align-items:stretch}
+  .carrier-primary-actions .action-btn{min-height:44px;height:auto;padding:8px 10px;font-size:13px;line-height:1.25;border-radius:10px;white-space:normal}
+  .carrier-card-actions .carrier-cargo-select{display:block;width:100%;height:48px;min-height:48px;max-height:48px;padding:8px 12px;line-height:1.25;font-size:14px;border-radius:10px;box-sizing:border-box;overflow:hidden}
+  .carrier-card-actions .carrier-assign-btn{width:100%;min-height:44px;height:auto;padding:9px 12px;font-size:14px;line-height:1.25;border-radius:10px}
+  .carrier-card-actions{gap:8px}
 }
+@media(max-width:380px){.carrier-primary-actions{grid-template-columns:1fr}.carrier-primary-actions .action-btn{min-height:42px}}

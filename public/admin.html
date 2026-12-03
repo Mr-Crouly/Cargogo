@@ -11,6 +11,7 @@
   <div class="admin-app" id="adminApp" hidden>
     <aside class="sidebar">
       <a class="brand" href="admin.html">CARGO<span>GO</span><small>ADMIN</small></a>
+      <a class="admin-mobile-site-link" href="index.html">↗ Открыть сайт</a>
       <div class="admin-caption">УПРАВЛЕНИЕ</div>
       <nav id="adminNav">
         <button class="nav-item active" data-view="overview"><span>▦</span>Обзор</button>
@@ -21,7 +22,7 @@
         <button class="nav-item" data-view="trips"><span>▱</span>Все рейсы</button>
         <button class="nav-item" data-view="audit"><span>◷</span>Журнал действий</button>
       </nav>
-      <div class="sidebar-bottom"><a href="index.html">Открыть сайт ↗</a><button id="logoutBtn" class="logout">Выйти</button></div>
+      <div class="sidebar-bottom"><button id="logoutBtn" class="logout">Выйти</button></div>
     </aside>
 
     <main class="main">
@@ -31,6 +32,16 @@
       <section class="view active" id="view-overview">
         <div class="welcome"><div><span>ПАНЕЛЬ УПРАВЛЕНИЯ</span><h2>Добро пожаловать в CARGOGO</h2><p>Здесь вы можете проверять объявления и управлять платформой.</p></div><div class="welcome-icon">✦</div></div>
         <div class="stats-grid" id="statsGrid"><div class="stat-card skeleton"></div><div class="stat-card skeleton"></div><div class="stat-card skeleton"></div><div class="stat-card skeleton"></div><div class="stat-card skeleton"></div><div class="stat-card skeleton"></div></div>
+        <section class="analytics-section" id="adminAnalytics">
+          <div class="analytics-toolbar"><div><h2>Аналитика платформы</h2><p>Статистика и активность CARGOGO</p></div><select id="analyticsRange" aria-label="Период статистики"><option value="7">7 дней</option><option value="30" selected>30 дней</option><option value="90">90 дней</option><option value="365">12 месяцев</option></select></div>
+          <div class="analytics-grid">
+            <div class="panel analytics-panel analytics-wide"><div class="panel-heading"><div><h3>Динамика активности</h3><p>Регистрации, грузы и рейсы за выбранный период</p></div></div><div id="activityChart" class="activity-chart"></div><div class="chart-legend"><span><i class="legend-dot users-dot"></i>Пользователи</span><span><i class="legend-dot cargos-dot"></i>Грузы</span><span><i class="legend-dot trips-dot"></i>Рейсы</span></div></div>
+            <div class="panel analytics-panel"><div class="panel-heading"><div><h3>Пользователи по ролям</h3><p>Распределение аккаунтов</p></div></div><div id="rolesChart" class="roles-chart"></div></div>
+            <div class="panel analytics-panel"><div class="panel-heading"><div><h3>Грузы по статусам</h3><p>Текущие статусы объявлений</p></div></div><div id="cargoStatusChart" class="status-bars"></div></div>
+            <div class="panel analytics-panel"><div class="panel-heading"><div><h3>Рейсы по статусам</h3><p>Статусы предложений перевозчиков</p></div></div><div id="tripStatusChart" class="status-bars"></div></div>
+            <div class="panel analytics-panel analytics-wide"><div class="panel-heading"><div><h3>Последние события</h3><p>Недавняя активность пользователей и системы</p></div></div><div id="recentActivity" class="recent-activity"></div></div>
+          </div>
+        </section>
         <div class="panel"><div class="panel-heading"><div><h3>Ожидают проверки</h3><p>Новые объявления, которые ещё не опубликованы</p></div><button class="text-button" data-go="submissions">Все заявки →</button></div><div id="overviewPending" class="table-wrap"></div></div>
       </section>
 

@@ -1758,21 +1758,12 @@ app.get("/api/carriers", authMiddleware, requireRole("client"), async (req, res)
     // Сначала получаем список из users. Так каталог не зависит от того,
     // полностью ли заполнены дополнительные таблицы профиля/рейтингов.
     const usersResult = await pool.query(
-      `SELECT u.id, u.full_name, u.phone, u.avatar_url
+      `SELECT u.id, u.full_name, u.phone
        FROM users u
        WHERE LOWER(u.role::text) = 'carrier'
        ORDER BY u.full_name ASC
        LIMIT 100`
     );
-    // В старых версиях транспорта использовалась колонка carrier_id вместо user_id.
-    // Учитываем обе схемы, чтобы автомобили не пропадали из профилей после обновления.
-    const legacyVehicleCarrierColumn = await pool.query(
-      `SELECT 1 FROM information_schema.columns
-       WHERE table_schema = current_schema() AND table_name = 'vehicles' AND column_name = 'carrier_id' LIMIT 1`
-    );
-    const vehiclesCarrierWhere = legacyVehicleCarrierColumn.rows.length
-      ? `(user_id = $1 OR carrier_id = $1)`
-      : `user_id = $1`;
 
     const carriers = await Promise.all(usersResult.rows.map(async (user) => {
       const carrier = {
@@ -1803,12 +1794,10 @@ app.get("/api/carriers", authMiddleware, requireRole("client"), async (req, res)
           `SELECT
              (SELECT ROUND(AVG(rating), 1)::float8 FROM reviews WHERE carrier_id = $1) AS rating,
              (SELECT COUNT(*)::int FROM reviews WHERE carrier_id = $1) AS reviews_count,
-             (SELECT COUNT(*)::int FROM vehicles WHERE ${vehiclesCarrierWhere}) AS vehicles_count,
+             (SELECT COUNT(*)::int FROM vehicles WHERE user_id = $1) AS vehicles_count,
              (SELECT COUNT(*)::int FROM trips WHERE carrier_id = $1 AND status = 'active') AS active_trips,
-             (SELECT COUNT(DISTINCT c.id)::int
-                FROM cargos c
-                JOIN responses r ON r.cargo_id = c.id AND r.carrier_id = $1 AND r.status = 'accepted'
-                WHERE c.status = 'completed') AS completed_trips`,
+             (SELECT COUNT(*)::int FROM trips t
+                WHERE t.carrier_id = $1 AND t.status = 'completed') AS completed_trips`,
           [user.id]
         );
         Object.assign(carrier, stats.rows[0] || {});
@@ -1817,7 +1806,7 @@ app.get("/api/carriers", authMiddleware, requireRole("client"), async (req, res)
       }
       try {
         const vehicles = await pool.query(
-          `SELECT brand, model, body_type, capacity_kg FROM vehicles WHERE ${vehiclesCarrierWhere} ORDER BY id DESC LIMIT 5`,
+          `SELECT brand, model, body_type, capacity_kg FROM vehicles WHERE user_id = $1 ORDER BY id DESC LIMIT 5`,
           [user.id]
         );
         carrier.vehicles = vehicles.rows;
@@ -2182,6 +2171,42 @@ app.get("/api/admin/overview", ...adminOnly, async (req, res) => {
   } catch (err) { console.error("Admin overview:", err); return res.status(500).json({ message: "Ошибка загрузки статистики" }); }
 });
 
+// Аналитика административного обзора: динамика, роли, статусы и последние события.
+app.get("/api/admin/analytics", ...adminOnly, async (req, res) => {
+  const allowed = [7, 30, 90, 365];
+  const range = allowed.includes(Number(req.query.range)) ? Number(req.query.range) : 30;
+  try {
+    const [roles, cargoStatuses, tripStatuses, daily, recent] = await Promise.all([
+      pool.query("SELECT role::text AS role, COUNT(*)::int AS total FROM users GROUP BY role ORDER BY role"),
+      pool.query("SELECT status::text AS status, COUNT(*)::int AS total FROM cargos GROUP BY status ORDER BY status"),
+      pool.query("SELECT status::text AS status, COUNT(*)::int AS total FROM trips GROUP BY status ORDER BY status"),
+      pool.query(`WITH days AS (SELECT generate_series(CURRENT_DATE - ($1::int - 1), CURRENT_DATE, '1 day')::date AS day),
+        u AS (SELECT created_at::date AS day, COUNT(*)::int AS total FROM users WHERE created_at >= CURRENT_DATE - ($1::int - 1) GROUP BY created_at::date),
+        c AS (SELECT created_at::date AS day, COUNT(*)::int AS total FROM cargos WHERE created_at >= CURRENT_DATE - ($1::int - 1) GROUP BY created_at::date),
+        t AS (SELECT created_at::date AS day, COUNT(*)::int AS total FROM trips WHERE created_at >= CURRENT_DATE - ($1::int - 1) GROUP BY created_at::date)
+        SELECT to_char(days.day, 'YYYY-MM-DD') AS day, COALESCE(u.total,0)::int AS users,
+          COALESCE(c.total,0)::int AS cargos, COALESCE(t.total,0)::int AS trips
+        FROM days LEFT JOIN u USING(day) LEFT JOIN c USING(day) LEFT JOIN t USING(day) ORDER BY days.day`, [range]),
+      pool.query(`SELECT * FROM (
+        SELECT created_at, 'user' AS type, 'Новый пользователь' AS title, full_name AS detail, id AS entity_id FROM users
+        UNION ALL
+        SELECT created_at, 'cargo' AS type, 'Новый груз' AS title, COALESCE(origin_city,'?') || ' → ' || COALESCE(destination_city,'?') AS detail, id AS entity_id FROM cargos
+        UNION ALL
+        SELECT created_at, 'trip' AS type, 'Новый рейс' AS title, COALESCE(origin_city,'?') || ' → ' || COALESCE(destination_city,'?') AS detail, id AS entity_id FROM trips
+        UNION ALL
+        SELECT created_at, 'express' AS type, 'Экспресс-заявка' AS title, COALESCE(contact_name,'Гость') || ': ' || COALESCE(origin_address,'?') || ' → ' || COALESCE(destination_address,'?') AS detail, id AS entity_id FROM express_requests
+        UNION ALL
+        SELECT created_at, 'audit' AS type, 'Действие администратора' AS title, COALESCE(action,'') || ' · ' || COALESCE(details,'') AS detail, id AS entity_id FROM admin_audit
+      ) activity ORDER BY created_at DESC NULLS LAST LIMIT 12`)
+    ]);
+    return res.json({ range, roles: roles.rows, cargoStatuses: cargoStatuses.rows, tripStatuses: tripStatuses.rows, daily: daily.rows, recent: recent.rows });
+  } catch (err) {
+    console.error("Admin analytics:", err);
+    return res.status(500).json({ message: "Ошибка загрузки аналитики" });
+  }
+});
+
+
 app.get("/api/admin/submissions", ...adminOnly, async (req, res) => {
   const kind = ["cargo", "trip", "all"].includes(req.query.type) ? req.query.type : "all";
   const status = ["pending", "approved", "rejected", "hidden", "all"].includes(req.query.status) ? req.query.status : "pending";
@@ -2226,6 +2251,44 @@ app.get("/api/admin/announcements", ...adminOnly, async (req, res) => {
     ]);
     return res.json({ cargos: c.rows, trips: t.rows });
   } catch (err) { console.error("Admin announcements:", err); return res.status(500).json({ message: "Ошибка загрузки объявлений" }); }
+});
+
+// Удаление объявлений администратором. Связанные отклики/чаты грузов
+// удаляются каскадно по FK, отзывы сохраняются (cargo_id становится NULL).
+app.delete("/api/admin/cargos/:id", ...adminOnly, async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id < 1) return res.status(400).json({ message: "Некорректный номер груза" });
+  try {
+    const result = await pool.query(
+      "DELETE FROM cargos WHERE id = $1 RETURNING id, origin_city, destination_city",
+      [id]
+    );
+    if (!result.rows.length) return res.status(404).json({ message: "Груз не найден" });
+    const item = result.rows[0];
+    await writeAdminAudit(req.admin.id, "deleted", "cargo", id, `${item.origin_city || ""} → ${item.destination_city || ""}`);
+    return res.json({ message: `Груз #${id} удалён` });
+  } catch (err) {
+    console.error("Admin cargo delete:", err);
+    return res.status(500).json({ message: "Не удалось удалить груз" });
+  }
+});
+
+app.delete("/api/admin/trips/:id", ...adminOnly, async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id < 1) return res.status(400).json({ message: "Некорректный номер рейса" });
+  try {
+    const result = await pool.query(
+      "DELETE FROM trips WHERE id = $1 RETURNING id, origin_city, destination_city",
+      [id]
+    );
+    if (!result.rows.length) return res.status(404).json({ message: "Рейс не найден" });
+    const item = result.rows[0];
+    await writeAdminAudit(req.admin.id, "deleted", "trip", id, `${item.origin_city || ""} → ${item.destination_city || ""}`);
+    return res.json({ message: `Рейс #${id} удалён` });
+  } catch (err) {
+    console.error("Admin trip delete:", err);
+    return res.status(500).json({ message: "Не удалось удалить рейс" });
+  }
 });
 
 app.patch("/api/admin/:type/:id/moderation", ...adminOnly, async (req, res) => {
