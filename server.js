@@ -2103,7 +2103,7 @@ app.get("/api/admin/express-requests", ...adminOnly, async (req, res) => {
     const status = ["new", "in_progress", "completed", "all"].includes(req.query.status) ? req.query.status : "all";
     const result = await pool.query(
       `SELECT id, contact_name, phone, origin_address, destination_address, cargo_description, desired_date, status, published_cargo_id, created_at
-       FROM express_requests WHERE ($1 = 'all' OR status = $1) ORDER BY created_at DESC LIMIT 300`, [status]
+       FROM express_requests WHERE (($1 = 'all' AND status <> 'completed') OR status = $1) ORDER BY created_at DESC LIMIT 300`, [status]
     );
     return res.json({ requests: result.rows });
   } catch (err) { console.error("Admin express requests:", err); return res.status(500).json({ message: "Ошибка загрузки экспресс-заявок" }); }
@@ -2176,7 +2176,7 @@ app.get("/api/admin/analytics", ...adminOnly, async (req, res) => {
   const allowed = [7, 30, 90, 365];
   const range = allowed.includes(Number(req.query.range)) ? Number(req.query.range) : 30;
   try {
-    const [roles, cargoStatuses, tripStatuses, daily, recent] = await Promise.all([
+    const [roles, cargoStatuses, tripStatuses, daily, recent, expressStatuses, topRoutes, totals] = await Promise.all([
       pool.query("SELECT role::text AS role, COUNT(*)::int AS total FROM users GROUP BY role ORDER BY role"),
       pool.query("SELECT status::text AS status, COUNT(*)::int AS total FROM cargos GROUP BY status ORDER BY status"),
       pool.query("SELECT status::text AS status, COUNT(*)::int AS total FROM trips GROUP BY status ORDER BY status"),
@@ -2197,9 +2197,21 @@ app.get("/api/admin/analytics", ...adminOnly, async (req, res) => {
         SELECT created_at, 'express' AS type, 'Экспресс-заявка' AS title, COALESCE(contact_name,'Гость') || ': ' || COALESCE(origin_address,'?') || ' → ' || COALESCE(destination_address,'?') AS detail, id AS entity_id FROM express_requests
         UNION ALL
         SELECT created_at, 'audit' AS type, 'Действие администратора' AS title, COALESCE(action,'') || ' · ' || COALESCE(details,'') AS detail, id AS entity_id FROM admin_audit
-      ) activity ORDER BY created_at DESC NULLS LAST LIMIT 12`)
+      ) activity ORDER BY created_at DESC NULLS LAST LIMIT 12`),
+      pool.query("SELECT status, COUNT(*)::int AS total FROM express_requests GROUP BY status ORDER BY status"),
+      pool.query(`SELECT route, SUM(total)::int AS total FROM (
+        SELECT COALESCE(origin_city,'?') || ' → ' || COALESCE(destination_city,'?') AS route, COUNT(*) AS total FROM cargos GROUP BY 1
+        UNION ALL
+        SELECT COALESCE(origin_city,'?') || ' → ' || COALESCE(destination_city,'?') AS route, COUNT(*) AS total FROM trips GROUP BY 1
+      ) routes GROUP BY route ORDER BY total DESC, route LIMIT 8`),
+      pool.query(`SELECT
+        (SELECT COUNT(*)::int FROM cargos WHERE status='completed') AS completed_cargos,
+        (SELECT COUNT(*)::int FROM trips WHERE status='completed') AS completed_trips,
+        (SELECT COUNT(*)::int FROM reviews) AS reviews,
+        (SELECT COUNT(*)::int FROM express_requests) AS express_total,
+        (SELECT COUNT(*)::int FROM users WHERE created_at >= CURRENT_DATE - 29) AS new_users_30d`)
     ]);
-    return res.json({ range, roles: roles.rows, cargoStatuses: cargoStatuses.rows, tripStatuses: tripStatuses.rows, daily: daily.rows, recent: recent.rows });
+    return res.json({ range, roles: roles.rows, cargoStatuses: cargoStatuses.rows, tripStatuses: tripStatuses.rows, daily: daily.rows, recent: recent.rows, expressStatuses: expressStatuses.rows, topRoutes: topRoutes.rows, totals: totals.rows[0] });
   } catch (err) {
     console.error("Admin analytics:", err);
     return res.status(500).json({ message: "Ошибка загрузки аналитики" });
@@ -2331,6 +2343,35 @@ app.patch("/api/admin/users/:id/block", ...adminOnly, async (req, res) => {
     await writeAdminAudit(req.admin.id, blocked ? "block_user" : "unblock_user", "user", id, r.rows[0].email);
     return res.json({ message: blocked ? "Пользователь заблокирован" : "Блокировка снята" });
   } catch (err) { console.error("Admin block user:", err); return res.status(500).json({ message: "Не удалось изменить пользователя" }); }
+});
+
+// Полное удаление аккаунта из административной панели.
+app.delete("/api/admin/users/:id", ...adminOnly, async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id < 1) return res.status(400).json({ message: "Некорректный ID пользователя" });
+  if (id === req.admin.id) return res.status(400).json({ message: "Нельзя удалить собственный аккаунт администратора" });
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const found = await client.query("SELECT id, full_name, email FROM users WHERE id=$1 FOR UPDATE", [id]);
+    if (!found.rows.length) {
+      await client.query("ROLLBACK");
+      return res.status(404).json({ message: "Пользователь не найден" });
+    }
+    const target = found.rows[0];
+    if (adminEmails.includes(String(target.email).toLowerCase())) {
+      await client.query("ROLLBACK");
+      return res.status(409).json({ message: "Нельзя удалить аккаунт, назначенный администратором через ADMIN_EMAILS" });
+    }
+    await client.query("DELETE FROM users WHERE id=$1", [id]);
+    await client.query("COMMIT");
+    await writeAdminAudit(req.admin.id, "delete_user", "user", id, `${target.full_name || "Без имени"} · ${target.email || ""}`);
+    return res.json({ message: `Пользователь #${id} удалён` });
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    console.error("Admin user delete:", err);
+    return res.status(500).json({ message: "Не удалось удалить пользователя. Возможно, связанные данные требуют отдельной обработки." });
+  } finally { client.release(); }
 });
 
 app.get("/api/admin/audit", ...adminOnly, async (req, res) => {

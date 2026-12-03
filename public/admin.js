@@ -68,10 +68,28 @@
     if(!rows.length){el.innerHTML='<div class="empty">Событий пока нет</div>';return;}
     el.innerHTML=rows.map(r=>`<div class="recent-row"><span class="recent-icon ${esc(r.type)}">${icons[r.type]||"•"}</span><div class="recent-main"><strong>${esc(r.title)}</strong><span>${esc(r.detail||"—")}</span></div><time>${date(r.created_at)}</time></div>`).join("");
   }
+  function renderKpis(t) {
+    const items=[
+      ["Завершённые грузы",t.completed_cargos||0],
+      ["Завершённые рейсы",t.completed_trips||0],
+      ["Отзывы",t.reviews||0],
+      ["Экспресс-заявки",t.express_total||0],
+      ["Новые пользователи за 30 дней",t.new_users_30d||0]
+    ];
+    $("analyticsKpis").innerHTML=items.map(([label,value])=>`<div class="analytics-kpi"><span>${label}</span><strong>${Number(value).toLocaleString("ru-RU")}</strong></div>`).join("");
+  }
+  function renderTopRoutes(rows) {
+    const el=$("topRoutes");
+    if(!rows.length){el.innerHTML='<div class="empty">Пока нет маршрутов</div>';return;}
+    const max=Math.max(1,...rows.map(r=>Number(r.total)||0));
+    el.innerHTML=rows.map((r,i)=>`<div class="top-route-row"><div><span class="top-route-rank">${i+1}</span><strong>${esc(r.route)}</strong><b>${Number(r.total)||0}</b></div><i><span style="width:${Math.round((Number(r.total)||0)/max*100)}%"></span></i></div>`).join("");
+  }
   async function loadAnalytics() {
     const range=Number($("analyticsRange").value||30), data=await api(`/admin/analytics?range=${range}`);
     renderActivityChart(data.daily||[]); renderRoles(data.roles||[]);
     renderStatusBars("cargoStatusChart",data.cargoStatuses||[]); renderStatusBars("tripStatusChart",data.tripStatuses||[]);
+    renderStatusBars("expressAnalytics",data.expressStatuses||[]);
+    renderKpis(data.totals||{}); renderTopRoutes(data.topRoutes||[]);
     renderRecent(data.recent||[]);
   }
   async function loadOverview() {
@@ -90,7 +108,7 @@
   }
   async function loadUsers() {
     const q=encodeURIComponent($("userSearch").value.trim()), d=await api(`/admin/users?q=${q}`);
-    $("usersTable").innerHTML=table(["Пользователь","Контакты","Роль","Объявления","Статус","Действия"],d.users.map(u=>`<tr><td><strong>${esc(u.full_name)}</strong><small>#${u.id} · ${date(u.created_at)}</small></td><td>${esc(u.email)}<small>${esc(u.phone)}</small></td><td>${u.role==="carrier"?"Перевозчик":"Клиент"}<small>${esc(u.company_name||"")}</small></td><td>${u.cargo_count} грузов · ${u.trip_count} рейсов</td><td>${u.is_blocked?status("blocked"):status("active")}</td><td><button class="mini ${u.is_blocked?"accept":"danger"}" data-user-block="${u.id}" data-blocked="${!u.is_blocked}">${u.is_blocked?"Разблокировать":"Заблокировать"}</button></td></tr>`));
+    $("usersTable").innerHTML=table(["Пользователь","Контакты","Роль","Объявления","Статус","Действия"],d.users.map(u=>`<tr><td><strong>${esc(u.full_name)}</strong><small>#${u.id} · ${date(u.created_at)}</small></td><td>${esc(u.email)}<small>${esc(u.phone)}</small></td><td>${u.role==="carrier"?"Перевозчик":"Клиент"}<small>${esc(u.company_name||"")}</small></td><td>${u.cargo_count} грузов · ${u.trip_count} рейсов</td><td>${u.is_blocked?status("blocked"):status("active")}</td><td><div class="actions"><button class="mini ${u.is_blocked?"accept":"danger"}" data-user-block="${u.id}" data-blocked="${!u.is_blocked}">${u.is_blocked?"Разблокировать":"Заблокировать"}</button><button class="mini danger" data-user-delete="${u.id}">Удалить</button></div></td></tr>`));
   }
   async function loadAnnouncements(kind) {
     // Navigation uses plural view keys (cargos/trips), API moderation uses singular type keys.
@@ -111,7 +129,7 @@
   async function loadExpressRequests() {
     const filter = $("expressStatusFilter").value;
     const d = await api(`/admin/express-requests?status=${filter}`);
-    const rows = d.requests.map(x => `<tr><td><strong>#${x.id} · ${esc(x.contact_name)}</strong><small>${date(x.created_at)}</small></td><td>${esc(x.phone)}</td><td><span class="route">${esc(x.origin_address)} → ${esc(x.destination_address)}</span><small>${esc(x.cargo_description)}</small></td><td>${x.desired_date ? date(x.desired_date) : "—"}</td><td>${status(x.status)}${x.published_cargo_id ? `<small>Опубликован груз #${x.published_cargo_id}</small>` : ""}</td><td><div class="actions">${x.published_cargo_id ? `<span class="status approved">Опубликовано</span>` : `<button class="mini accept" data-express-publish="${x.id}">Опубликовать для перевозчиков</button>`}<button class="mini" data-express-status="completed" data-id="${x.id}">Завершить</button></div></td></tr>`);
+    const rows = d.requests.map(x => `<tr><td><strong>#${x.id} · ${esc(x.contact_name)}</strong><small>${date(x.created_at)}</small></td><td>${esc(x.phone)}</td><td><span class="route">${esc(x.origin_address)} → ${esc(x.destination_address)}</span><small>${esc(x.cargo_description)}</small></td><td>${x.desired_date ? date(x.desired_date) : "—"}</td><td>${status(x.status)}${x.published_cargo_id ? `<small>Опубликован груз #${x.published_cargo_id}</small>` : ""}</td><td><div class="actions">${x.status === "completed" ? `<span class="status completed">Завершено</span>` : `${x.published_cargo_id ? `<span class="status approved">Опубликовано</span>` : `<button class="mini accept" data-express-publish="${x.id}">Опубликовать для перевозчиков</button>`}<button class="mini" data-express-status="completed" data-id="${x.id}">Завершить</button>`}</div></td></tr>`);
     $("expressRequestsTable").innerHTML = table(["Заявка","Телефон","Маршрут и груз","Дата","Статус","Действия"], rows);
     $("expressBadge").textContent = d.requests.filter(x => x.status === "new").length;
   }
@@ -152,6 +170,16 @@
       try{const d=await api(`/admin/${mod.dataset.type}/${mod.dataset.id}/moderation`,{method:"PATCH",body:JSON.stringify({status:mod.dataset.moderate,reason})});notice(d.message);await loadView(activeView);if(activeView!=="overview")await loadOverview();}catch(err){notice(err.message,true);}return;}
     const publish=e.target.closest("[data-express-publish]");if(publish){if(!confirm("Опубликовать эту заявку как груз, доступный всем перевозчикам?"))return;try{const d=await api(`/admin/express-requests/${publish.dataset.expressPublish}/publish`,{method:"POST"});notice(d.message);await loadExpressRequests();}catch(err){notice(err.message,true);}return;}
     const express=e.target.closest("[data-express-status]");if(express){try{const d=await api(`/admin/express-requests/${express.dataset.id}/status`,{method:"PATCH",body:JSON.stringify({status:express.dataset.expressStatus})});notice(d.message);await loadExpressRequests();}catch(err){notice(err.message,true);}return;}
+    const deleteUser=e.target.closest("[data-user-delete]");
+    if(deleteUser){
+      const id=deleteUser.dataset.userDelete;
+      if(!confirm(`Удалить пользователя #${id}? Это действие необратимо: связанные с аккаунтом данные могут быть удалены согласно связям базы данных.`))return;
+      try{
+        const d=await api(`/admin/users/${id}`,{method:"DELETE"});
+        notice(d.message); await loadUsers(); await loadOverview();
+      }catch(err){notice(err.message,true);}
+      return;
+    }
     const user=e.target.closest("[data-user-block]");if(user){const blocked=user.dataset.blocked==="true";if(!confirm(blocked?"Заблокировать этого пользователя?":"Снять блокировку пользователя?"))return;try{const d=await api(`/admin/users/${user.dataset.userBlock}/block`,{method:"PATCH",body:JSON.stringify({blocked})});notice(d.message);await loadUsers();await loadOverview();}catch(err){notice(err.message,true);}}
   });
   $("analyticsRange").addEventListener("change",()=>loadAnalytics().catch(e=>notice(e.message,true)));
