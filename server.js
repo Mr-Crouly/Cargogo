@@ -1,6 +1,6 @@
 const express = require("express");
 const cors = require("cors");
-const bcrypt = require("bcrypt");
+const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 const path = require("path");
 const fs = require("fs");
@@ -2563,13 +2563,32 @@ if (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32) {
   process.exit(1);
 }
 
-ensureSchema()
-  .then(() => {
-    app.listen(PORT, () => {
-      console.log(`Сервер запущен на http://localhost:${PORT}`);
+// Подготавливаем схему один раз. На Vercel приложение экспортируется как
+// serverless handler, а локально запускается обычным app.listen().
+const schemaReady = ensureSchema();
+
+if (require.main === module) {
+  schemaReady
+    .then(() => {
+      app.listen(PORT, () => {
+        console.log(`Сервер запущен на http://localhost:${PORT}`);
+      });
+    })
+    .catch((err) => {
+      console.error("Не удалось подготовить схему БД:", err);
+      process.exit(1);
     });
-  })
-  .catch((err) => {
+}
+
+// Vercel вызывает экспортированный обработчик для каждого HTTP-запроса.
+module.exports = async (req, res) => {
+  try {
+    await schemaReady;
+    return app(req, res);
+  } catch (err) {
     console.error("Не удалось подготовить схему БД:", err);
-    process.exit(1);
-  });
+    if (!res.headersSent) {
+      return res.status(500).json({ message: "Ошибка инициализации сервера" });
+    }
+  }
+};
