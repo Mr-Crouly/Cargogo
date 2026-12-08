@@ -28,13 +28,36 @@
   const t = key => (translations[current] && translations[current][key]) || translations.ru[key] || key;
   function applyLanguage() {
     document.documentElement.lang = current;
-    document.querySelectorAll('[data-i18n]').forEach(el => { const value = t(el.dataset.i18n); if (value) el.textContent = value; });
-    document.querySelectorAll('[data-i18n-placeholder]').forEach(el => { el.placeholder = t(el.dataset.i18nPlaceholder); });
+    document.querySelectorAll('[data-i18n]').forEach(el => {
+      const value = t(el.dataset.i18n);
+      if (value && el.textContent !== value) el.textContent = value;
+    });
+    document.querySelectorAll('[data-i18n-placeholder]').forEach(el => {
+      const value = t(el.dataset.i18nPlaceholder);
+      if (value && el.placeholder !== value) el.placeholder = value;
+    });
     const toggle = document.getElementById('languageToggle');
     if (toggle) { toggle.textContent = current === 'ru' ? 'RO' : 'RU'; toggle.setAttribute('aria-label', current === 'ru' ? 'Schimbă limba în română' : 'Schimbă limba în rusă'); }
     document.dispatchEvent(new CustomEvent('cargogo:languagechange', { detail: { language: current } }));
   }
   function setLanguage(lang) { if (!translations[lang]) return; current = lang; localStorage.setItem('cargogo-language', lang); applyLanguage(); }
   window.CARGOGO_I18N = { t, setLanguage, get language() { return current; }, cityName(name) { return current === 'ro' ? (cityRo[name] || name) : name; } };
-  document.addEventListener('DOMContentLoaded', () => { const toggle = document.getElementById('languageToggle'); if (toggle) toggle.addEventListener('click', () => setLanguage(current === 'ru' ? 'ro' : 'ru')); applyLanguage(); });
+  document.addEventListener('DOMContentLoaded', () => {
+    const toggle = document.getElementById('languageToggle');
+    if (toggle) toggle.addEventListener('click', () => setLanguage(current === 'ru' ? 'ro' : 'ru'));
+    applyLanguage();
+
+    // Повторно применяем перевод к блокам, которые добавляются скриптами после загрузки.
+    if (window.MutationObserver) {
+      const observer = new MutationObserver(records => {
+        if (records.some(record => Array.from(record.addedNodes).some(node =>
+          node.nodeType === 1 && (node.matches?.('[data-i18n], [data-i18n-placeholder]') ||
+            node.querySelector?.('[data-i18n], [data-i18n-placeholder]'))
+        ))) applyLanguage();
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+    }
+  });
+  // Возвращаем актуальный язык при восстановлении страницы из кеша браузера.
+  window.addEventListener('pageshow', applyLanguage);
 })();

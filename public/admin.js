@@ -32,7 +32,8 @@
     const moderation=x.moderation_status;
     const actions=moderation==="pending"?`<div class="actions"><button class="mini accept" data-moderate="approved" data-type="${x.type}" data-id="${x.id}">Принять</button><button class="mini reject" data-moderate="rejected" data-type="${x.type}" data-id="${x.id}">Отклонить</button></div>`:
       `<div class="actions">${moderation!=="approved"?`<button class="mini accept" data-moderate="approved" data-type="${x.type}" data-id="${x.id}">Опубликовать</button>`:""}${moderation==="approved"?`<button class="mini danger" data-moderate="hidden" data-type="${x.type}" data-id="${x.id}">Скрыть</button>`:""}</div>`;
-    return `<tr><td><strong>${kind} #${x.id}</strong><small>${date(x.created_at)}</small></td><td><span class="route">${esc(x.origin_city)} → ${esc(x.destination_city)}</span><small>${esc(x.details||"")} ${x.amount?`· ${esc(x.amount)} кг`:""}</small></td><td><strong>${esc(x.owner_name)}</strong><small>${esc(x.owner_email)} · ${esc(x.owner_phone)}</small></td><td>${money(x.price)}</td><td>${status(moderation)}${x.moderation_reason?`<small>${esc(x.moderation_reason)}</small>`:""}</td><td>${actions}</td></tr>`;
+    const telegramAction=moderation==="approved"?(x.telegram_published?`<span class="status approved">В Telegram</span>`:`<button class="mini telegram" data-telegram-publish data-type="${x.type}" data-id="${x.id}">В Telegram</button>`):"";
+    return `<tr><td><strong>${kind} #${x.id}</strong><small>${date(x.created_at)}</small></td><td><span class="route">${esc(x.origin_city)} → ${esc(x.destination_city)}</span><small>${esc(x.details||"")} ${x.amount?`· ${esc(x.amount)} кг`:""}</small></td><td><strong>${esc(x.owner_name)}</strong><small>${esc(x.owner_email)} · ${esc(x.owner_phone)}</small></td><td>${money(x.price)}</td><td>${status(moderation)}${x.moderation_reason?`<small>${esc(x.moderation_reason)}</small>`:""}</td><td><div class="actions">${actions}${telegramAction}</div></td></tr>`;
   }
   const roleNames = { client: "Клиенты", carrier: "Перевозчики", admin: "Администраторы" };
   const statusNames = { active: "Активные", completed: "Завершённые", cancelled: "Отменённые", canceled: "Отменённые", pending: "Ожидают", approved: "Опубликованные", rejected: "Отклонённые", hidden: "Скрытые", in_progress: "В работе", new: "Новые" };
@@ -118,7 +119,7 @@
     try {
       const d = await api("/admin/announcements");
       const list = isCargo ? (d.cargos || []) : (d.trips || []);
-      const rows = list.map(x => `<tr><td><strong>#${x.id}</strong><small>${date(x.created_at)}</small></td><td><span class="route">${esc(x.origin_city)} → ${esc(x.destination_city)}</span><small>${esc(x.cargo_type||x.comment||"")}</small></td><td>${esc(x.owner_name)}<small>${esc(x.owner_email||x.owner_phone||"")}</small></td><td>${money(x.price)}</td><td>${status(x.moderation_status)}<small>Системный статус: ${esc(x.status)}</small></td><td>${x.moderation_status!=="approved"?`<button class="mini accept" data-moderate="approved" data-type="${apiType}" data-id="${x.id}">Опубликовать</button>`:`<button class="mini danger" data-moderate="hidden" data-type="${apiType}" data-id="${x.id}">Скрыть</button>`}<button class="mini delete-announcement" data-delete-announcement="${isCargo ? "cargo" : "trip"}" data-id="${x.id}">Удалить</button></td></tr>`);
+      const rows = list.map(x => `<tr><td><strong>#${x.id}</strong><small>${date(x.created_at)}</small></td><td><span class="route">${esc(x.origin_city)} → ${esc(x.destination_city)}</span><small>${esc(x.cargo_type||x.comment||"")}</small></td><td>${esc(x.owner_name)}<small>${esc(x.owner_email||x.owner_phone||"")}</small></td><td>${money(x.price)}</td><td>${status(x.moderation_status)}<small>Системный статус: ${esc(x.status)}</small></td><td><div class="actions">${x.moderation_status!=="approved"?`<button class="mini accept" data-moderate="approved" data-type="${apiType}" data-id="${x.id}">Опубликовать</button>`:`<button class="mini danger" data-moderate="hidden" data-type="${apiType}" data-id="${x.id}">Скрыть</button>${x.telegram_published?`<span class="status approved">В Telegram</span>`:`<button class="mini telegram" data-telegram-publish data-type="${apiType}" data-id="${x.id}">В Telegram</button>`}`}<button class="mini delete-announcement" data-delete-announcement="${isCargo ? "cargo" : "trip"}" data-id="${x.id}">Удалить</button></div></td></tr>`);
       target.innerHTML = table(["ID","Маршрут","Владелец","Цена","Статус","Действия"], rows);
     } catch (err) {
       console.error(`Admin ${apiType} list load failed:`, err);
@@ -129,7 +130,7 @@
   async function loadExpressRequests() {
     const filter = $("expressStatusFilter").value;
     const d = await api(`/admin/express-requests?status=${filter}`);
-    const rows = d.requests.map(x => `<tr><td><strong>#${x.id} · ${esc(x.contact_name)}</strong><small>${date(x.created_at)}</small></td><td>${esc(x.phone)}</td><td><span class="route">${esc(x.origin_address)} → ${esc(x.destination_address)}</span><small>${esc(x.cargo_description)}</small></td><td>${x.desired_date ? date(x.desired_date) : "—"}</td><td>${status(x.status)}${x.published_cargo_id ? `<small>Опубликован груз #${x.published_cargo_id}</small>` : ""}</td><td><div class="actions">${x.status === "completed" ? `<span class="status completed">Завершено</span>` : `${x.published_cargo_id ? `<span class="status approved">Опубликовано</span>` : `<button class="mini accept" data-express-publish="${x.id}">Опубликовать для перевозчиков</button>`}<button class="mini" data-express-status="completed" data-id="${x.id}">Завершить</button>`}</div></td></tr>`);
+    const rows = d.requests.map(x => `<tr><td><strong>#${x.id} · ${esc(x.contact_name)}</strong><small>${date(x.created_at)}</small></td><td>${esc(x.phone)}</td><td><span class="route">${esc(x.origin_address)} → ${esc(x.destination_address)}</span><small>${esc(x.cargo_description)}</small></td><td>${x.desired_date ? date(x.desired_date) : "—"}</td><td>${status(x.status)}${x.published_cargo_id ? `<small>Опубликован груз #${x.published_cargo_id}</small>` : ""}</td><td><div class="actions">${x.status === "completed" ? `<span class="status completed">Завершено</span>` : `${x.published_cargo_id ? `<span class="status approved">Опубликовано</span>` : `<button class="mini accept" data-express-publish="${x.id}">Опубликовать для перевозчиков</button>`}<button class="mini" data-express-status="completed" data-id="${x.id}">Завершить</button>`}${x.telegram_published?`<span class="status approved">В Telegram</span>`:`<button class="mini telegram" data-telegram-publish data-type="express" data-id="${x.id}">В Telegram</button>`}</div></td></tr>`);
     $("expressRequestsTable").innerHTML = table(["Заявка","Телефон","Маршрут и груз","Дата","Статус","Действия"], rows);
     $("expressBadge").textContent = d.requests.filter(x => x.status === "new").length;
   }
@@ -150,6 +151,20 @@
   }
   $("adminNav").addEventListener("click",e=>{const b=e.target.closest("[data-view]");if(b)setView(b.dataset.view);});
   document.addEventListener("click",async e=>{
+    const telegram=e.target.closest("[data-telegram-publish]");
+    if(telegram){
+      const type=telegram.dataset.type, id=telegram.dataset.id;
+      const label=type==="cargo"?"груз":type==="trip"?"рейс":"экспресс-заявку";
+      if(!confirm(`Отправить ${label} #${id} в Telegram-группу?`))return;
+      telegram.disabled=true; telegram.textContent="Отправка…";
+      try{
+        const d=await api("/admin/telegram/publish",{method:"POST",body:JSON.stringify({type,id:Number(id)})});
+        notice(d.message);
+        await loadView(activeView);
+      }catch(err){notice(err.message,true);}
+      finally{if(telegram.isConnected){telegram.disabled=false;telegram.textContent="В Telegram";}}
+      return;
+    }
     const removeAnnouncement=e.target.closest("[data-delete-announcement]");
     if(removeAnnouncement){
       const kind=removeAnnouncement.dataset.deleteAnnouncement;

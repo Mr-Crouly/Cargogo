@@ -5,6 +5,7 @@ const jwt = require("jsonwebtoken");
 const path = require("path");
 const fs = require("fs");
 const crypto = require("crypto");
+const https = require("https");
 const pool = require("./db");
 const authMiddleware = require("./authMiddleware");
 require("dotenv").config();
@@ -493,6 +494,20 @@ async function ensureSchema() {
     entity_id INTEGER,
     details TEXT,
     created_at TIMESTAMP NOT NULL DEFAULT NOW()
+  )`);
+  // История публикаций в Telegram. Уникальность не позволяет отправить одну запись повторно.
+  await pool.query(`CREATE TABLE IF NOT EXISTS telegram_publications (
+    id BIGSERIAL PRIMARY KEY,
+    entity_type VARCHAR(20) NOT NULL CHECK (entity_type IN ('cargo', 'trip', 'express')),
+    entity_id INTEGER NOT NULL,
+    telegram_chat_id VARCHAR(100),
+    telegram_message_id BIGINT,
+    status VARCHAR(20) NOT NULL DEFAULT 'sending',
+    published_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    published_at TIMESTAMP,
+    last_error TEXT,
+    created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+    UNIQUE (entity_type, entity_id)
   )`);
   await pool.query("CREATE INDEX IF NOT EXISTS cargos_moderation_idx ON cargos (moderation_status, created_at DESC)");
   await pool.query("CREATE INDEX IF NOT EXISTS trips_moderation_idx ON trips (moderation_status, created_at DESC)");
@@ -2100,10 +2115,13 @@ async function writeAdminAudit(adminId, action, entityType, entityId, details = 
 
 app.get("/api/admin/express-requests", ...adminOnly, async (req, res) => {
   try {
-    const status = ["new", "in_progress", "completed", "all"].includes(req.query.status) ? req.query.status : "all";
+    const status = ["active", "new", "in_progress", "completed", "all"].includes(req.query.status) ? req.query.status : "active";
     const result = await pool.query(
-      `SELECT id, contact_name, phone, origin_address, destination_address, cargo_description, desired_date, status, published_cargo_id, created_at
-       FROM express_requests WHERE (($1 = 'all' AND status <> 'completed') OR status = $1) ORDER BY created_at DESC LIMIT 300`, [status]
+      `SELECT er.id, er.contact_name, er.phone, er.origin_address, er.destination_address, er.cargo_description, er.desired_date, er.status, er.published_cargo_id, er.created_at,
+              EXISTS (SELECT 1 FROM telegram_publications tp WHERE tp.entity_type='express' AND tp.entity_id=er.id AND tp.status='published') AS telegram_published
+       FROM express_requests er
+       WHERE ($1 = 'all' OR ($1 = 'active' AND status IN ('new', 'in_progress')) OR status = $1)
+       ORDER BY created_at DESC LIMIT 300`, [status]
     );
     return res.json({ requests: result.rows });
   } catch (err) { console.error("Admin express requests:", err); return res.status(500).json({ message: "Ошибка загрузки экспресс-заявок" }); }
@@ -2147,6 +2165,165 @@ app.patch("/api/admin/express-requests/:id/status", ...adminOnly, async (req, re
     await writeAdminAudit(req.admin.id, "express_request_status", "express_request", id, status);
     return res.json({ message: "Статус экспресс-заявки обновлён" });
   } catch (err) { console.error("Admin express request status:", err); return res.status(500).json({ message: "Не удалось обновить статус" }); }
+});
+
+// ---------- Универсальная публикация заявок в Telegram ----------
+function telegramEscape(value) {
+  return String(value ?? "—").replace(/[&<>]/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[ch]));
+}
+function sendTelegramMessage(chatId, text, siteUrl) {
+  return new Promise((resolve, reject) => {
+    const token = process.env.TELEGRAM_BOT_TOKEN;
+    const payload = {
+      chat_id: chatId,
+      text,
+      parse_mode: "HTML",
+      disable_web_page_preview: true
+    };
+    if (siteUrl) payload.reply_markup = { inline_keyboard: [[{ text: "Открыть CARGOGO", url: siteUrl }]] };
+    const body = JSON.stringify(payload);
+    const request = https.request({
+      hostname: "api.telegram.org",
+      path: `/bot${token}/sendMessage`,
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body) }
+    }, response => {
+      let raw = "";
+      response.setEncoding("utf8");
+      response.on("data", chunk => raw += chunk);
+      response.on("end", () => {
+        let result;
+        try { result = JSON.parse(raw); } catch (_) { return reject(new Error("Telegram вернул некорректный ответ")); }
+        if (response.statusCode < 200 || response.statusCode >= 300 || !result.ok) {
+          return reject(new Error(result.description || `Telegram API: HTTP ${response.statusCode}`));
+        }
+        resolve(result.result);
+      });
+    });
+    request.on("error", reject);
+    request.setTimeout(15000, () => request.destroy(new Error("Истекло время ожидания Telegram")));
+    request.write(body);
+    request.end();
+  });
+}
+
+app.post("/api/admin/telegram/publish", ...adminOnly, async (req, res) => {
+  const type = String(req.body?.type || "");
+  const id = Number(req.body?.id);
+  if (!["cargo", "trip", "express"].includes(type) || !Number.isInteger(id) || id < 1) {
+    return res.status(400).json({ message: "Укажите корректный тип и номер заявки" });
+  }
+  const botToken = process.env.TELEGRAM_BOT_TOKEN;
+  const chatId = process.env.TELEGRAM_CHAT_ID;
+  if (!botToken || !chatId) {
+    return res.status(503).json({ message: "Telegram ещё не настроен. Добавьте TELEGRAM_BOT_TOKEN и TELEGRAM_CHAT_ID в .env" });
+  }
+
+  try {
+    let item;
+    if (type === "express") {
+      const result = await pool.query(
+        `SELECT id, contact_name, origin_address, destination_address, cargo_description, desired_date, status
+         FROM express_requests WHERE id = $1`, [id]
+      );
+      item = result.rows[0];
+      if (item) {
+        item.title = `Экспресс-заявка #${item.id}`;
+        item.route_from = item.origin_address;
+        item.route_to = item.destination_address;
+        item.description = item.cargo_description;
+        item.owner_name = item.contact_name;
+        item.event_date = item.desired_date;
+      }
+    } else if (type === "cargo") {
+      const result = await pool.query(
+        `SELECT c.id, c.origin_city, c.destination_city, c.cargo_type, c.weight_kg, c.price, c.ready_date,
+                c.comment, c.moderation_status, COALESCE(u.full_name, er.contact_name, 'Клиент CARGOGO') AS owner_name
+         FROM cargos c LEFT JOIN users u ON u.id = c.client_id
+         LEFT JOIN express_requests er ON er.id = c.express_request_id WHERE c.id = $1`, [id]
+      );
+      item = result.rows[0];
+      if (item) {
+        if (item.moderation_status !== "approved") return res.status(409).json({ message: "Сначала одобрите груз в разделе модерации" });
+        item.title = `Груз #${item.id}`;
+        item.route_from = item.origin_city;
+        item.route_to = item.destination_city;
+        item.description = item.cargo_type;
+        item.event_date = item.ready_date;
+      }
+    } else {
+      const result = await pool.query(
+        `SELECT t.id, t.origin_city, t.destination_city, t.capacity_kg, t.price, t.departure_date,
+                t.comment, t.moderation_status, u.full_name AS owner_name
+         FROM trips t JOIN users u ON u.id = t.carrier_id WHERE t.id = $1`, [id]
+      );
+      item = result.rows[0];
+      if (item) {
+        if (item.moderation_status !== "approved") return res.status(409).json({ message: "Сначала одобрите рейс в разделе модерации" });
+        item.title = `Рейс #${item.id}`;
+        item.route_from = item.origin_city;
+        item.route_to = item.destination_city;
+        item.description = item.comment;
+        item.event_date = item.departure_date;
+        item.weight_kg = item.capacity_kg;
+      }
+    }
+    if (!item) return res.status(404).json({ message: "Заявка не найдена" });
+
+    const reservation = await pool.query(
+      `INSERT INTO telegram_publications (entity_type, entity_id, status, published_by)
+       VALUES ($1, $2, 'sending', $3)
+       ON CONFLICT (entity_type, entity_id) DO NOTHING RETURNING id`, [type, id, req.admin.id]
+    );
+    if (!reservation.rows.length) {
+      const existing = await pool.query(
+        "SELECT status, created_at FROM telegram_publications WHERE entity_type=$1 AND entity_id=$2", [type, id]
+      );
+      if (existing.rows[0]?.status === "published") {
+        return res.status(409).json({ message: "Эта заявка уже опубликована в Telegram" });
+      }
+      const retry = await pool.query(
+        `UPDATE telegram_publications SET status='sending', last_error=NULL, published_by=$3
+         WHERE entity_type=$1 AND entity_id=$2 AND (status='failed' OR (status='sending' AND created_at < NOW() - INTERVAL '10 minutes')) RETURNING id`, [type, id, req.admin.id]
+      );
+      if (!retry.rows.length) return res.status(409).json({ message: "Публикация этой заявки уже выполняется" });
+    }
+
+    const label = type === "cargo" ? "ГРУЗ" : type === "trip" ? "РЕЙС ПЕРЕВОЗЧИКА" : "ЭКСПРЕСС-ЗАЯВКА";
+    const lines = [
+      `<b>🚚 CARGOGO — ${label}</b>`,
+      `<b>${telegramEscape(item.title)}</b>`,
+      `📍 <b>Маршрут:</b> ${telegramEscape(item.route_from)} → ${telegramEscape(item.route_to)}`,
+      item.description ? `📦 <b>Описание:</b> ${telegramEscape(item.description)}` : "",
+      item.weight_kg != null ? `⚖️ <b>${type === "trip" ? "Вместимость" : "Вес"}:</b> ${telegramEscape(item.weight_kg)} кг` : "",
+      item.price != null ? `💰 <b>Цена:</b> ${telegramEscape(item.price)} MDL` : "",
+      item.event_date ? `📅 <b>Дата:</b> ${telegramEscape(new Date(item.event_date).toLocaleDateString("ru-RU"))}` : "",
+      item.owner_name ? `👤 <b>${type === "trip" ? "Перевозчик" : "Заказчик"}:</b> ${telegramEscape(item.owner_name)}` : "",
+      item.comment && item.description !== item.comment ? `📝 <b>Дополнительно:</b> ${telegramEscape(item.comment)}` : "",
+      "\n<i>Для связи и подробностей используйте CARGOGO.</i>"
+    ].filter(Boolean);
+    const siteUrl = process.env.PUBLIC_SITE_URL || "";
+    try {
+      const sent = await sendTelegramMessage(chatId, lines.join("\n"), siteUrl);
+      await pool.query(
+        `UPDATE telegram_publications SET status='published', telegram_chat_id=$3,
+         telegram_message_id=$4, published_at=NOW(), last_error=NULL
+         WHERE entity_type=$1 AND entity_id=$2`, [type, id, String(chatId), sent.message_id]
+      );
+      await writeAdminAudit(req.admin.id, "telegram_published", type, id, `telegram_message_id=${sent.message_id}`);
+      return res.json({ message: `${item.title} отправлена в Telegram` });
+    } catch (sendError) {
+      await pool.query(
+        `UPDATE telegram_publications SET status='failed', last_error=$3 WHERE entity_type=$1 AND entity_id=$2`,
+        [type, id, String(sendError.message || "Ошибка Telegram").slice(0, 500)]
+      );
+      console.error("Telegram publish error:", sendError);
+      return res.status(502).json({ message: `Не удалось отправить в Telegram: ${sendError.message}` });
+    }
+  } catch (err) {
+    console.error("Admin Telegram publish:", err);
+    return res.status(500).json({ message: "Ошибка подготовки публикации в Telegram" });
+  }
 });
 
 app.get("/api/admin/overview", ...adminOnly, async (req, res) => {
@@ -2225,11 +2402,11 @@ app.get("/api/admin/submissions", ...adminOnly, async (req, res) => {
   try {
     const cargoSql = `SELECT 'cargo' AS type, c.id, c.origin_city, c.destination_city, c.cargo_type AS details,
       c.weight_kg AS amount, c.price, c.ready_date AS event_date, c.comment, c.status, c.moderation_status,
-      c.moderation_reason, c.created_at, u.full_name AS owner_name, u.email AS owner_email, u.phone AS owner_phone
+      c.moderation_reason, c.created_at, EXISTS (SELECT 1 FROM telegram_publications tp WHERE tp.entity_type='cargo' AND tp.entity_id=c.id AND tp.status='published') AS telegram_published, u.full_name AS owner_name, u.email AS owner_email, u.phone AS owner_phone
       FROM cargos c JOIN users u ON u.id = c.client_id ${status === 'all' ? '' : 'WHERE c.moderation_status = $1'}`;
     const tripSql = `SELECT 'trip' AS type, t.id, t.origin_city, t.destination_city, 'Рейс' AS details,
       t.capacity_kg AS amount, t.price, t.departure_date AS event_date, t.comment, t.status, t.moderation_status,
-      t.moderation_reason, t.created_at, u.full_name AS owner_name, u.email AS owner_email, u.phone AS owner_phone
+      t.moderation_reason, t.created_at, EXISTS (SELECT 1 FROM telegram_publications tp WHERE tp.entity_type='trip' AND tp.entity_id=t.id AND tp.status='published') AS telegram_published, u.full_name AS owner_name, u.email AS owner_email, u.phone AS owner_phone
       FROM trips t JOIN users u ON u.id = t.carrier_id ${status === 'all' ? '' : 'WHERE t.moderation_status = $1'}`;
     const params = status === "all" ? [] : [status];
     let rows = [];
@@ -2258,8 +2435,8 @@ app.get("/api/admin/users", ...adminOnly, async (req, res) => {
 app.get("/api/admin/announcements", ...adminOnly, async (req, res) => {
   try {
     const [c, t] = await Promise.all([
-      pool.query(`SELECT c.*, COALESCE(u.full_name, er.contact_name, 'Клиент без аккаунта') AS owner_name, COALESCE(u.email, '') AS owner_email, COALESCE(u.phone, er.phone, '') AS owner_phone FROM cargos c LEFT JOIN users u ON u.id=c.client_id LEFT JOIN express_requests er ON er.id=c.express_request_id ORDER BY c.created_at DESC LIMIT 500`),
-      pool.query(`SELECT t.*, u.full_name AS owner_name, u.email AS owner_email FROM trips t JOIN users u ON u.id=t.carrier_id ORDER BY t.created_at DESC LIMIT 500`)
+      pool.query(`SELECT c.*, EXISTS (SELECT 1 FROM telegram_publications tp WHERE tp.entity_type='cargo' AND tp.entity_id=c.id AND tp.status='published') AS telegram_published, COALESCE(u.full_name, er.contact_name, 'Клиент без аккаунта') AS owner_name, COALESCE(u.email, '') AS owner_email, COALESCE(u.phone, er.phone, '') AS owner_phone FROM cargos c LEFT JOIN users u ON u.id=c.client_id LEFT JOIN express_requests er ON er.id=c.express_request_id ORDER BY c.created_at DESC LIMIT 500`),
+      pool.query(`SELECT t.*, EXISTS (SELECT 1 FROM telegram_publications tp WHERE tp.entity_type='trip' AND tp.entity_id=t.id AND tp.status='published') AS telegram_published, u.full_name AS owner_name, u.email AS owner_email FROM trips t JOIN users u ON u.id=t.carrier_id ORDER BY t.created_at DESC LIMIT 500`)
     ]);
     return res.json({ cargos: c.rows, trips: t.rows });
   } catch (err) { console.error("Admin announcements:", err); return res.status(500).json({ message: "Ошибка загрузки объявлений" }); }

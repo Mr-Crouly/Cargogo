@@ -42,3 +42,6 @@
   .analytics-kpi strong{font-size:21px}
   #usersTable .actions{min-width:120px}
 }
+
+/* Telegram publication action */
+.mini.telegram{background:#e8f3fb;color:#1672a8;border:1px solid #b9d9ed}.mini.telegram:hover{background:#d7ebf8}.mini.telegram:disabled{opacity:.65;cursor:wait}
