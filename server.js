@@ -333,11 +333,8 @@ async function ensureColumn(table, column, definition) {
 // по умолчанию будут ломать INSERT, в который мы их не включаем.
 async function relaxUnknownNotNullColumns(table, knownColumns) {
   const result = await pool.query(
-   `SELECT column_name FROM information_schema.columns
- WHERE table_schema = current_schema()
-   AND table_name = $1
-   AND is_nullable = 'NO'
-   AND column_default IS NULL`,
+    `SELECT column_name FROM information_schema.columns
+     WHERE table_name = $1 AND is_nullable = 'NO' AND column_default IS NULL`,
     [table]
   );
 
@@ -2241,7 +2238,8 @@ app.post("/api/admin/telegram/publish", ...adminOnly, async (req, res) => {
     } else if (type === "cargo") {
       const result = await pool.query(
         `SELECT c.id, c.origin_city, c.destination_city, c.cargo_type, c.weight_kg, c.price, c.ready_date,
-                c.comment, c.moderation_status, COALESCE(u.full_name, er.contact_name, 'Клиент CARGOGO') AS owner_name
+                c.comment, c.moderation_status, COALESCE(u.full_name, er.contact_name, 'Клиент CARGOGO') AS owner_name,
+                COALESCE(u.phone, er.phone) AS phone
          FROM cargos c LEFT JOIN users u ON u.id = c.client_id
          LEFT JOIN express_requests er ON er.id = c.express_request_id WHERE c.id = $1`, [id]
       );
@@ -2257,7 +2255,7 @@ app.post("/api/admin/telegram/publish", ...adminOnly, async (req, res) => {
     } else {
       const result = await pool.query(
         `SELECT t.id, t.origin_city, t.destination_city, t.capacity_kg, t.price, t.departure_date,
-                t.comment, t.moderation_status, u.full_name AS owner_name
+                t.comment, t.moderation_status, u.full_name AS owner_name, u.phone AS phone
          FROM trips t JOIN users u ON u.id = t.carrier_id WHERE t.id = $1`, [id]
       );
       item = result.rows[0];
@@ -2302,7 +2300,7 @@ app.post("/api/admin/telegram/publish", ...adminOnly, async (req, res) => {
       item.price != null ? `💰 <b>Цена:</b> ${telegramEscape(item.price)} MDL` : "",
       item.event_date ? `📅 <b>Дата:</b> ${telegramEscape(new Date(item.event_date).toLocaleDateString("ru-RU"))}` : "",
       item.owner_name ? `👤 <b>${type === "trip" ? "Перевозчик" : "Заказчик"}:</b> ${telegramEscape(item.owner_name)}` : "",
-      type === "express" && item.phone ? `📞 <b>Телефон:</b> ${telegramEscape(item.phone)}` : "",
+      item.phone ? `📞 <b>Телефон:</b> ${telegramEscape(item.phone)}` : "",
       item.comment && item.description !== item.comment ? `📝 <b>Дополнительно:</b> ${telegramEscape(item.comment)}` : "",
       "\n<i>Для связи и подробностей используйте CARGOGO.</i>"
     ].filter(Boolean);
