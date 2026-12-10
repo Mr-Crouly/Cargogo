@@ -2223,7 +2223,7 @@ app.post("/api/admin/telegram/publish", ...adminOnly, async (req, res) => {
     let item;
     if (type === "express") {
       const result = await pool.query(
-        `SELECT id, contact_name, origin_address, destination_address, cargo_description, desired_date, status
+        `SELECT id, contact_name, phone, origin_address, destination_address, cargo_description, desired_date, status
          FROM express_requests WHERE id = $1`, [id]
       );
       item = result.rows[0];
@@ -2299,6 +2299,7 @@ app.post("/api/admin/telegram/publish", ...adminOnly, async (req, res) => {
       item.price != null ? `💰 <b>Цена:</b> ${telegramEscape(item.price)} MDL` : "",
       item.event_date ? `📅 <b>Дата:</b> ${telegramEscape(new Date(item.event_date).toLocaleDateString("ru-RU"))}` : "",
       item.owner_name ? `👤 <b>${type === "trip" ? "Перевозчик" : "Заказчик"}:</b> ${telegramEscape(item.owner_name)}` : "",
+      type === "express" && item.phone ? `📞 <b>Телефон:</b> ${telegramEscape(item.phone)}` : "",
       item.comment && item.description !== item.comment ? `📝 <b>Дополнительно:</b> ${telegramEscape(item.comment)}` : "",
       "\n<i>Для связи и подробностей используйте CARGOGO.</i>"
     ].filter(Boolean);
