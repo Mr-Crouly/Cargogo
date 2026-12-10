@@ -331,10 +331,15 @@ async function ensureColumn(table, column, definition) {
 // не входят в наш ожидаемый список. Такие колонки могут остаться от более
 // ранних версий таблицы (например carrier_id в vehicles) и без значения
 // по умолчанию будут ломать INSERT, в который мы их не включаем.
+
 async function relaxUnknownNotNullColumns(table, knownColumns) {
   const result = await pool.query(
-    `SELECT column_name FROM information_schema.columns
-     WHERE table_name = $1 AND is_nullable = 'NO' AND column_default IS NULL`,
+    `SELECT column_name
+     FROM information_schema.columns
+     WHERE table_schema = current_schema()
+       AND table_name = $1
+       AND is_nullable = 'NO'
+       AND column_default IS NULL`,
     [table]
   );
 
